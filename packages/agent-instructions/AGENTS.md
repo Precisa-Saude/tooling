@@ -94,6 +94,20 @@ punctuation unchanged. Never alter a quote to satisfy a style rule.
 - Read it back before committing. If every paragraph lands a punchline,
   rewrite the ones that are not carrying real information.
 
+### When a shorter phrase needs a second reading
+
+- If a string of nouns hides the action, use a verb and keep the words
+  that explain how the parts relate. `Após a conclusão da revisão do laudo`
+  can be `Depois que a equipe terminar de revisar o laudo` if the team
+  does the review. Keep established terms such as `intervalo de referência`.
+- Keep the subject close to its verb when a condition is long. Prefer
+  `Se a conexão cair antes do fim do envio, o aplicativo tenta de novo.`
+  to `O aplicativo, se a conexão cair antes do fim do envio, tenta de novo.`
+- When a metaphor leaves the outcome unclear, say what the code does.
+  `O importador tropeça em datas inválidas` could mean several things.
+  If it skips the row and continues, write:
+  `Quando a data é inválida, o importador ignora a linha e continua a leitura.`
+
 ## Time estimates — calibrate to context or skip them
 
 Default priors from tech blogs and migration guides assume team/enterprise
