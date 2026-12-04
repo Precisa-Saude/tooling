@@ -190,6 +190,29 @@ falha, a branch fica e um aviso sai no stderr.
 
 ### Regras
 
+Para dar a **todos os worktrees com PR mesclado** 24 horas de inatividade
+antes da remoção, ative a política neste clone:
+
+```bash
+git config --local precisa.archiveMergedAfterOneIdleDay true
+```
+
+Com a opção ativa, o primeiro `prune --yes` após o prazo também pode remover
+um worktree com alterações. O comando guarda alterações de arquivos rastreados,
+o índice e arquivos não rastreados (exceto ignorados) em um stash identificado
+por uma tag. Para recuperar, use a tag impressa no resumo:
+
+```bash
+git worktree add -b recuperacao ../recuperacao '<tag>^1'
+git -C ../recuperacao stash apply --index '<tag>'
+```
+
+Se havia somente commits locais, a tag aponta diretamente para a ponta da
+branch: use `git worktree add -b recuperacao ../recuperacao '<tag>'`.
+As proteções de PR aberto e checkout principal continuam valendo. A opção
+não muda o prazo de branches sem PR nem de worktrees destacados. As regras
+abaixo descrevem o padrão, sem essa opção.
+
 Ficam sempre: `main`, a branch padrão do GitHub, a branch do checkout
 principal, as listadas em `prune.protected`, o worktree de onde o comando foi
 chamado, worktrees cujo `git status` não pode ser lido e branches com PR
