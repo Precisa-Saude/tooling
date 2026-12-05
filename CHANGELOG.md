@@ -1,3 +1,13 @@
+## [3.6.0](https://github.com/Precisa-Saude/tooling/compare/v3.5.3...v3.6.0) (2026-12-05)
+
+### Features
+
+* **worktree-cli:** aplica carência de 24 horas a worktrees mesclados ([#79](https://github.com/Precisa-Saude/tooling/issues/79)) ([19361f7](https://github.com/Precisa-Saude/tooling/commit/19361f7a2426a7cdf68f46aa14f48992df67018b))
+
+### Documentation
+
+* **agent-instructions:** esclarecer relações em frases densas ([#80](https://github.com/Precisa-Saude/tooling/issues/80)) ([9f6b9d5](https://github.com/Precisa-Saude/tooling/commit/9f6b9d5726c8044297b53e5bd4a2774542892f6a))
+
 ## [3.5.3](https://github.com/Precisa-Saude/tooling/compare/v3.5.2...v3.5.3) (2026-11-20)
 
 ### Bug Fixes
