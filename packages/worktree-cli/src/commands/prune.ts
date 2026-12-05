@@ -16,15 +16,18 @@ import { firstLine, pad, pruneRemote } from './prune-remote.js';
 import {
   archiveBranch,
   archiveDate,
+  archiveDirtyMerged,
   type ArchiveResult,
   archiveTag,
   branchActivity,
   COMMIT_OR_DISCARD,
+  DAY_MS,
   DEFAULT_STALE_DAYS,
   describeArchive,
   hasUncommittedChanges,
   idleDays,
   isStale,
+  mergedCheckoutActivity,
   readStatus,
   run,
 } from './prune-stale.js';
@@ -110,6 +113,7 @@ export type BranchDecision =
       action: 'remove';
       /** Tag the tip before removing. */
       archive: boolean;
+      stashChanges?: true;
       branch: string;
       pr?: PullRequest;
       reason: string;
@@ -118,6 +122,7 @@ export type BranchDecision =
     };
 
 export interface ClassifyInput {
+  archiveMergedAfterOneIdleDay?: boolean;
   branch: string;
   /** Root of the worktree the command runs from. */
   cwdWorktree?: string;
@@ -168,6 +173,20 @@ export function classifyBranch(input: ClassifyInput): BranchDecision {
   }
   const label = pr ? `PR #${pr.number} ${pr.state}` : 'no PR';
   if (pr && pr.state !== 'MERGED' && pr.state !== 'CLOSED') return keep(label);
+  if (input.archiveMergedAfterOneIdleDay && worktree && pr?.state === 'MERGED') {
+    if (now - input.lastActivity < DAY_MS) return keep(`${label}, idle less than 24h`);
+    const extra = tip !== pr.headRefOid && !input.tipInPrHead;
+    return {
+      action: 'remove',
+      archive: dirty || extra,
+      ...(dirty ? { stashChanges: true } : {}),
+      branch,
+      pr,
+      reason: `${label}, idle at least 24h`,
+      tip,
+      worktree,
+    };
+  }
   // Never removed nor archived, whatever the PR and however idle, like teardown.
   if (dirty) {
     const reason = `${label}, but ${worktree} has uncommitted changes: ${COMMIT_OR_DISCARD}`;
@@ -216,6 +235,16 @@ export async function prune(opts: PruneOptions): Promise<PruneResult> {
   const keepPrefixes = opts.keepPrefixes ?? DEFAULT_KEEP_PREFIXES;
   const date = archiveDate(now);
   const git = (args: string[]): string => run('git', ['-C', mainRoot, ...args]);
+  const archiveMergedAfterOneIdleDay =
+    git([
+      'config',
+      '--local',
+      '--bool',
+      '--default',
+      'false',
+      '--get',
+      'precisa.archiveMergedAfterOneIdleDay',
+    ]).trim() === 'true';
 
   // Worktrees whose directory is gone would block `git branch -D`.
   if (apply) git(['worktree', 'prune']);
@@ -278,11 +307,17 @@ export async function prune(opts: PruneOptions): Promise<PruneResult> {
     const worktree = worktreeOf.get(branch);
     const pr = prFor(branch);
     const decision = classifyBranch({
+      archiveMergedAfterOneIdleDay,
       branch,
       cwdWorktree,
       includeClosed,
       keepPrefixes,
-      lastActivity: branchActivity(mainRoot, branch, Number(tipTime) * 1000, worktree),
+      lastActivity: Math.max(
+        branchActivity(mainRoot, branch, Number(tipTime) * 1000, worktree),
+        archiveMergedAfterOneIdleDay && worktree && pr?.state === 'MERGED'
+          ? mergedCheckoutActivity(worktree)
+          : 0,
+      ),
       neverTouch,
       now,
       prUnknown: prUnknown.has(branch),
@@ -322,7 +357,11 @@ export async function prune(opts: PruneOptions): Promise<PruneResult> {
     let archived: ArchiveResult | null = null;
     if (decision.archive) {
       try {
-        archived = archiveBranch({ branch, date, git, reason: decision.reason, tip });
+        if (decision.stashChanges && decision.worktree) {
+          archived = archiveDirtyMerged(branch, date, tip, decision.worktree);
+        } else {
+          archived = archiveBranch({ branch, date, git, reason: decision.reason, tip });
+        }
       } catch (e) {
         out(`${pad('FAILED')}${branch}: archiving failed, nothing was deleted (${firstLine(e)})`);
         result.failed++;

@@ -94,6 +94,39 @@ const lineFor = (text, prefix, branchName) =>
   text.split('\n').find((l) => l.startsWith(prefix) && l.includes(branchName));
 
 describe('prune (local branches)', () => {
+  it('merged worktree grace keeps recent work and restores staged and untracked files after removal', async () => {
+    const repo = makeRepo();
+    try {
+      const { root } = repo;
+      git(root, 'config', '--local', 'precisa.archiveMergedAfterOneIdleDay', 'true');
+      const prs = ['clean', 'dirty', 'open'].map((name) =>
+        pr(name, branch(root, name), name === 'open' ? 'OPEN' : 'MERGED'),
+      );
+      const clean = worktree(repo, 'clean');
+      const extra = branch(root, 'dirty', prs[1].headRefOid);
+      const dirty = worktree(repo, 'dirty');
+      const open = worktree(repo, 'open');
+      writeFileSync(join(dirty, 'README'), 'staged\n');
+      git(dirty, 'add', 'README');
+      writeFileSync(join(dirty, 'README'), 'unstaged\n');
+      writeFileSync(join(dirty, 'untracked'), 'draft\n');
+      const opts = { apply: true, pullRequests: { defaultBranch: 'main', pullRequests: prs } };
+      const before = await run(repo, { ...opts, now: Date.now() + DAY - 60_000 });
+      assert.equal(before.result.removed, 0);
+      const after = await run(repo, { ...opts, now: Date.now() + DAY + 60_000 });
+      assert.equal(after.result.removed, 2, after.text);
+      assert.ok(!existsSync(clean) && !existsSync(dirty) && existsSync(open));
+      const tag = git(root, 'tag', '--list', 'archive/*/dirty-*');
+      assert.equal(git(root, 'rev-parse', `${tag}^1`), extra);
+      git(root, 'checkout', '--detach', extra);
+      git(root, 'stash', 'apply', '--index', tag);
+      assert.equal(git(root, 'show', ':README'), 'staged');
+      assert.equal(readFileSync(join(root, 'README'), 'utf8'), 'unstaged\n');
+      assert.equal(readFileSync(join(root, 'untracked'), 'utf8'), 'draft\n');
+    } finally {
+      rmSync(repo.base, { force: true, recursive: true });
+    }
+  });
   it('dry run lists, --yes removes only what is safe, --include-closed adds closed PRs', async () => {
     const repo = makeRepo();
     try {

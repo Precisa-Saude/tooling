@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -75,6 +76,19 @@ export function branchActivity(
   return worktree ? Math.max(newest, uncommittedActivity(worktree)) : newest;
 }
 
+/** A newly linked checkout may point to an old branch without moving its ref. */
+export function mergedCheckoutActivity(worktree: string): number {
+  const gitDir = run('git', ['-C', worktree, 'rev-parse', '--absolute-git-dir']).trim();
+  const times = ['HEAD', join('logs', 'HEAD')].map((name) => {
+    try {
+      return statSync(join(gitDir, name)).mtimeMs;
+    } catch {
+      return 0;
+    }
+  });
+  return Math.max(...times);
+}
+
 /**
  * Last activity in a detached worktree, in epoch ms: the newest of the HEAD
  * commit's date, the worktree's own HEAD, index and reflog files (checkout,
@@ -137,6 +151,27 @@ export interface ArchiveResult {
 
 export function archiveTag(date: string, branch: string): string {
   return `archive/${date}/${branch}`;
+}
+
+export function archiveDirtyMerged(
+  branch: string,
+  date: string,
+  tip: string,
+  wt: string,
+): ArchiveResult {
+  const git = (args: string[]) => run('git', args, wt).trimEnd();
+  if (git(['rev-parse', 'HEAD']) !== tip || git(['branch', '--show-current']) !== branch) {
+    throw new Error('worktree changed during prune');
+  }
+  const marker = `precisa-prune-${randomUUID()}`;
+  git(['stash', 'push', '--include-untracked', '-m', marker]);
+  const record = git(['stash', 'list', '--format=%H%x09%gs'])
+    .split('\n')
+    .find((line) => line.endsWith(`: ${marker}`));
+  if (!record) throw new Error(`could not locate stash ${marker}`);
+  const tag = `${archiveTag(date, branch)}-${marker.slice(-12)}`;
+  git(['tag', '-m', `Arquivo de ${branch} (${marker})`, tag, record.split('\t')[0]!]);
+  return { tag };
 }
 
 /** `archive/<date>/<branch>` annotated tag at the tip; message mandatory under tag.gpgSign. */
