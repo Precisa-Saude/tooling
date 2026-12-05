@@ -354,10 +354,38 @@ and CI wiring. Never use blanket template synchronization for maintenance.
 ## Commits require explicit permission
 
 **CRITICAL**: never create a commit without explicit user approval.
-After making changes, announce the proposed commit message and wait for
-confirmation before running `git commit`. This lets the user review
-the changes, adjust the message, or decide to split across multiple
-commits.
+This policy grants standing approval for verified review fixes and related
+failing checks on an open PR. Sign and push those fixes to the existing
+PR branch without asking again per comment, commit, push, or review round.
+This approval does not extend to merging, force-pushing, deploying, or
+unrelated work. For other work,
+announce the proposed commit message and wait for confirmation.
+
+## Limit parallel work to review capacity
+
+Keep at most four code-changing workers in flight across workspaces and
+background sessions. Read-only research does not count. Queue the rest
+until a worker has a PR ready for review. Before starting more workers in
+a repository, check its open agent-authored PRs. If four or more already
+await human review, ask before adding more. An explicit user limit takes
+precedence for that request.
+
+## Define done before implementation
+
+Except for one-line changes, typos, and review fixes, record acceptance
+criteria in the repo's plan or issue before editing code. State the
+observable behavior, the check that proves it, and what is out of scope.
+Where a test can express the criterion, write or name the failing test
+first. Include the criteria and verification evidence in the PR. If the
+expected behavior cannot be stated, clarify it before implementation.
+
+## Source of working rules
+
+Keep shared working rules in this file. Harness entrypoints should point
+here; they must not maintain parallel copies of policy. Project memory
+can record facts and references, but is not an authority for permissions
+or review procedures. Keep repository-specific requirements in the
+repository's versioned instructions.
 
 ## No AI attribution in commits
 
@@ -466,8 +494,8 @@ you're following:
    ```
 
 2. **For each comment**:
-   - **Implemented the suggestion**: reply citing the fix commit
-     ("Addressed in `abc123`: <explanation>") and resolve the thread.
+   - **Implemented the suggestion**: reply with the change and its
+     verification, then resolve the thread.
    - **Disagree or skipping**: reply with the technical reason. Resolve
      the thread.
    - **Need a user decision**: reply asking for clarification, do NOT
@@ -504,10 +532,10 @@ loop.
 
 **CRITICAL: reply and resolve BEFORE pushing the fix.** Sequence:
 
-1. Commit locally (don't push yet)
-2. Reply to every comment
-3. Resolve every thread
-4. Then push
+1. Apply the fixes and verify locally.
+2. Reply to each comment with the result.
+3. Resolve addressed threads and confirm their status.
+4. Sign the commit, push, and confirm the remote head.
 
 Prevents the automated reviewer from running again immediately and
 generating new comments before you've closed the existing ones.
@@ -522,10 +550,11 @@ check yourself with `ScheduleWakeup(delaySeconds: 270, ...)` — 270s
 instead of 300s keeps the prompt cache warm (TTL is 5min).
 
 On wake-up, follow the reply-and-resolve protocol above: list new
-comments, reply, resolve threads. If there are fixes to apply, commit
-→ reply → resolve → push, and **schedule the next round** with the
-same delay. Stop after two consecutive rounds with no new comments, or
-when the user says so.
+comments, verify fixes, reply, confirm resolution, then commit and push.
+Continue through both review rounds. Report readiness once required checks
+pass on the current head, the PR has no conflicts, and no actionable
+feedback remains. Report a blocker if a decision or human approval is
+required. Leave the merge to the user.
 
 Goal: shorten review latency. The user shouldn't need to ask "did the
 comments arrive yet?"
