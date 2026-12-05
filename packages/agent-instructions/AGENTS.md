@@ -532,10 +532,21 @@ loop.
 
 **CRITICAL: reply and resolve BEFORE pushing the fix.** Sequence:
 
+When feedback requires code changes, convert the open PR to draft before
+editing or resolving threads. Verify the draft flag. If that is unavailable,
+post **DO NOT MERGE — fixes not pushed** on the PR. Thread resolution only
+records the disposition of feedback; it is not a signal to merge.
+
 1. Apply the fixes and verify locally.
 2. Reply to each comment with the result.
 3. Resolve addressed threads and confirm their status.
 4. Sign the commit, push, and confirm the remote head.
+
+Keep the unpublished window short: run the focused checks needed for the
+fix, then commit and push promptly. Let mandatory hooks run; don't repeat
+identical full suites manually. A running push is **NOT PUSHED**. Only say
+**PUSHED — `<sha>`, waiting for CI** after the PR's `headRefOid` matches the
+local commit. If the push fails, report **NOT PUSHED** and the blocker.
 
 Prevents the automated reviewer from running again immediately and
 generating new comments before you've closed the existing ones.
@@ -553,8 +564,13 @@ On wake-up, follow the reply-and-resolve protocol above: list new
 comments, verify fixes, reply, confirm resolution, then commit and push.
 Continue through both review rounds. Report readiness once required checks
 pass on the current head, the PR has no conflicts, and no actionable
-feedback remains. Report a blocker if a decision or human approval is
-required. Leave the merge to the user.
+feedback remains. If you converted the PR to draft, restore it to ready
+for review and recheck head, checks, and outstanding threads before posting
+**READY TO MERGE — `<sha>`** on the PR and in chat. Preserve an author's
+own draft. If a required review cannot run on a draft, post a do-not-merge
+notice and restore reviewability only after confirming the fixes were pushed.
+Report a blocker if a decision or human approval is required. Leave the merge
+to the user.
 
 Goal: shorten review latency. The user shouldn't need to ask "did the
 comments arrive yet?"
