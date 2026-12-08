@@ -1,3 +1,9 @@
+## [3.6.1](https://github.com/Precisa-Saude/tooling/compare/v3.6.0...v3.6.1) (2026-12-08)
+
+### Bug Fixes
+
+* **agent-instructions:** centraliza as regras de trabalho e revisão ([#81](https://github.com/Precisa-Saude/tooling/issues/81)) ([7644e69](https://github.com/Precisa-Saude/tooling/commit/7644e69f4a72d02e5b37cd8cbfe32dea1498e6af))
+
 ## [3.6.0](https://github.com/Precisa-Saude/tooling/compare/v3.5.3...v3.6.0) (2026-12-05)
 
 ### Features
