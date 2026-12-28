@@ -1,3 +1,9 @@
+## [3.6.2](https://github.com/Precisa-Saude/tooling/compare/v3.6.1...v3.6.2) (2026-12-28)
+
+### Bug Fixes
+
+* **worktree-cli:** encerra grupos de processos dos serviços em segundo plano ([#82](https://github.com/Precisa-Saude/tooling/issues/82)) ([ffda810](https://github.com/Precisa-Saude/tooling/commit/ffda810d52f815b51250ace2d00ec0a5d611925e))
+
 ## [3.6.1](https://github.com/Precisa-Saude/tooling/compare/v3.6.0...v3.6.1) (2026-12-08)
 
 ### Bug Fixes
