@@ -134,6 +134,12 @@ recusa e não remove nada; faça commit ou descarte as alterações e rode de no
 arquiva e remove as branches paradas (veja abaixo). `--version` imprime a
 versão do pacote instalado, lida do `package.json` dele em tempo de execução.
 
+Com `dev --detach`, cada serviço grava diretamente no log. O registro de
+portas guarda o grupo de processos e um identificador de execução. `stop`,
+`teardown` e `prune` conferem esse identificador antes de encerrar o grupo,
+inclusive quando um watcher continua ativo sem escutar na porta. Para
+execuções em primeiro plano e registros antigos, a busca continua por porta.
+
 Comandos com argumento de branch detectam o worktree atual quando executados
 em um worktree vinculado. No checkout principal, informe a branch.
 

@@ -1,6 +1,8 @@
 /* eslint-disable no-console -- CLI de dev: imprime as portas e o estado dos servidores no console de propósito */
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { closeSync, existsSync, openSync } from 'node:fs';
 
 import chalk from 'chalk';
 
@@ -13,7 +15,8 @@ import {
 } from '../config.js';
 import { logFile, worktreePath } from '../paths.js';
 import { isPortInUse, killPort } from '../ports.js';
-import { getBranchEntry, portFor } from '../registry.js';
+import { portFor, readRegistry, type ServiceGroup, withLock, writeRegistry } from '../registry.js';
+import { hasRunningGroup, stopGroups } from '../service-groups.js';
 
 export interface DevOptions {
   branch: string;
@@ -37,44 +40,75 @@ export async function dev({
     return;
   }
 
-  const entry = await getBranchEntry(cfg, branch);
-  if (!entry) {
-    console.error(chalk.red(`No ports allocated for '${branch}'. Run setup first.`));
-    process.exit(1);
-  }
+  const procs = await withLock(cfg, async () => {
+    const registry = await readRegistry(cfg);
+    const entry = registry[branch];
+    if (!entry) {
+      console.error(chalk.red(`No ports allocated for '${branch}'. Run setup first.`));
+      process.exit(1);
+    }
 
-  const wtPath = worktreePath(cfg, repoRoot, branch);
-  if (!existsSync(wtPath)) {
-    console.error(chalk.red(`Worktree not found at ${wtPath}`));
-    process.exit(1);
-  }
+    const wtPath = worktreePath(cfg, repoRoot, branch);
+    if (!existsSync(wtPath)) {
+      console.error(chalk.red(`Worktree not found at ${wtPath}`));
+      process.exit(1);
+    }
 
-  for (const svc of cfg.services) {
-    const port = portFor(entry, svc);
-    if (isPortInUse(port)) {
-      if (force) {
-        console.log(chalk.yellow(`Port ${port} in use — killing (--force)`));
-        await killPort(port);
-      } else {
-        console.error(
-          chalk.red(`Port ${port} (${svc.name}) already in use. Pass --force to kill.`),
+    if (entry.groups) {
+      if (force) await stopGroups(entry.groups);
+      else if (hasRunningGroup(entry.groups)) {
+        throw new Error(
+          `Detached services already running for '${branch}'. Run stop or use --force.`,
         );
-        process.exit(1);
+      }
+      delete entry.groups;
+      if (!detach) await writeRegistry(cfg, registry);
+    }
+
+    for (const svc of cfg.services) {
+      const port = portFor(entry, svc);
+      if (isPortInUse(port)) {
+        if (force) {
+          console.log(chalk.yellow(`Port ${port} in use — killing (--force)`));
+          await killPort(port);
+        } else {
+          console.error(
+            chalk.red(`Port ${port} (${svc.name}) already in use. Pass --force to kill.`),
+          );
+          process.exit(1);
+        }
       }
     }
-  }
 
-  console.log(chalk.bold(`Starting dev servers for '${branch}'...`));
-  for (const svc of cfg.services) {
-    const port = portFor(entry, svc);
-    console.log(`  ${svc.name}: http://localhost:${port}  (logs: ${logFile(svc, branch)})`);
-  }
-  console.log('');
+    console.log(chalk.bold(`Starting dev servers for '${branch}'...`));
+    for (const svc of cfg.services) {
+      const port = portFor(entry, svc);
+      console.log(`  ${svc.name}: http://localhost:${port}  (logs: ${logFile(svc, branch)})`);
+    }
+    console.log('');
 
-  const procs = cfg.services.map((svc) => spawnService(svc, entry, wtPath, branch, detach));
+    if (!detach) return cfg.services.map((svc) => spawnService(svc, entry, wtPath, branch));
 
-  if (detach) {
-    for (const p of procs) p.unref();
+    const groups: ServiceGroup[] = [];
+    try {
+      for (const svc of cfg.services) {
+        const token = randomUUID();
+        const proc = spawnService(svc, entry, wtPath, branch, token);
+        await once(proc, 'spawn');
+        if (!proc.pid) throw new Error(`Could not start ${svc.name}`);
+        groups.push({ pgid: proc.pid, token });
+        proc.unref();
+      }
+      entry.groups = groups;
+      await writeRegistry(cfg, registry);
+    } catch (err) {
+      await stopGroups(groups);
+      throw err;
+    }
+    return null;
+  });
+
+  if (!procs) {
     console.log(chalk.green('Started detached. Use `precisa-worktree stop` to kill.'));
     return;
   }
@@ -111,7 +145,7 @@ function spawnService(
   entry: { ports: Record<string, number> },
   cwd: string,
   branch: string,
-  detach: boolean,
+  token?: string,
 ): ReturnType<typeof spawn> {
   const port = portFor(entry, svc);
   const interpolate = (s: string): string => {
@@ -135,18 +169,18 @@ function spawnService(
     env[k] = interpolate(v);
   }
 
-  if (detach) {
-    const logPath = logFile(svc, branch);
-    const out = createWriteStream(logPath, { flags: 'a' });
-    const proc = spawn('pnpm', args, {
-      cwd,
-      detached: true,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    proc.stdout?.pipe(out);
-    proc.stderr?.pipe(out);
-    return proc;
+  if (token) {
+    const fd = openSync(logFile(svc, branch), 'a');
+    try {
+      return spawn('pnpm', args, {
+        cwd,
+        detached: true,
+        env: { ...env, PRECISA_WORKTREE_RUN: token },
+        stdio: ['ignore', fd, fd],
+      });
+    } finally {
+      closeSync(fd);
+    }
   }
 
   return spawn('pnpm', args, { cwd, env, stdio: 'inherit' });

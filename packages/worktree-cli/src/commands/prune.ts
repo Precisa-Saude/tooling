@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 
 import { type WorktreeConfig } from '../config.js';
 import { findRepoRoot, parseWorktreeList } from '../paths.js';
-import { getBranchEntry, readRegistry } from '../registry.js';
+import { getBranchEntry } from '../registry.js';
 import { pruneDetached } from './prune-detached.js';
 import {
   deleteRemoteBranchViaApi,
@@ -12,6 +12,7 @@ import {
   type PullRequest,
   type RepoPullRequests,
 } from './prune-github.js';
+import { collectRegistryGarbage, stopForPrune } from './prune-registry.js';
 import { firstLine, pad, pruneRemote } from './prune-remote.js';
 import {
   archiveBranch,
@@ -26,12 +27,13 @@ import {
   describeArchive,
   hasUncommittedChanges,
   idleDays,
+  isAncestor,
   isStale,
   mergedCheckoutActivity,
   readStatus,
   run,
 } from './prune-stale.js';
-import { releaseBranchResources, stopServices } from './teardown.js';
+import { releaseBranchResources } from './teardown.js';
 
 export type { WorktreeEntry } from '../paths.js';
 export { parseWorktreeList } from '../paths.js';
@@ -370,7 +372,7 @@ export async function prune(opts: PruneOptions): Promise<PruneResult> {
     }
     const saved = archived ? `; ${describeArchive(archived)}` : '';
 
-    if (cfg && entry) await stopServices(cfg, entry);
+    if (cfg && entry && !(await stopForPrune(cfg, entry, branch, result, out))) continue;
     if (decision.worktree) {
       try {
         // No --force: git refuses a worktree that got changes after it was classified.
@@ -415,10 +417,7 @@ export async function prune(opts: PruneOptions): Promise<PruneResult> {
   }
 
   if (cfg && existsSync(cfg.portRegistry)) {
-    const live = new Set<string>();
-    for (const wt of worktrees) if (wt.branch && !wt.prunable) live.add(wt.branch);
-    if (mainCheckout?.branch) live.add(mainCheckout.branch);
-    await collectRegistryGarbage({ apply, cfg, err, live, out, result, slotReported });
+    await collectRegistryGarbage({ apply, cfg, err, out, result, slotReported, worktrees });
   }
 
   if (opts.remote) {
@@ -461,55 +460,4 @@ export async function prune(opts: PruneOptions): Promise<PruneResult> {
     );
   }
   return result;
-}
-
-/** `ancestor` is reachable from `descendant`; false when either is missing locally. */
-function isAncestor(
-  git: (args: string[]) => string,
-  ancestor: string,
-  descendant: string,
-): boolean {
-  try {
-    git(['merge-base', '--is-ancestor', ancestor, descendant]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-interface RegistryGcContext {
-  apply: boolean;
-  cfg: WorktreeConfig;
-  err: (line: string) => void;
-  /** Branches checked out in a worktree that still exists. */
-  live: Set<string>;
-  out: (line: string) => void;
-  result: PruneResult;
-  /** Dry run: branches whose "would remove" line already says it frees the slot. */
-  slotReported: Set<string>;
-}
-
-/**
- * Registry entries whose worktree is gone keep their slot, and often a dev
- * server, forever. Stop the servers and free the slot.
- */
-async function collectRegistryGarbage(ctx: RegistryGcContext): Promise<void> {
-  const { cfg, out, result } = ctx;
-  const registry = await readRegistry(cfg);
-  for (const [branch, entry] of Object.entries(registry)) {
-    if (ctx.live.has(branch) || ctx.slotReported.has(branch)) continue;
-    if (!ctx.apply) {
-      out(`${pad('would free')}slot ${entry.slot} of ${branch} (worktree gone)`);
-      result.freed++;
-      continue;
-    }
-    try {
-      await stopServices(cfg, entry);
-    } catch (e) {
-      ctx.err(`warning: could not stop the servers of ${branch} (${firstLine(e)})`);
-    }
-    await releaseBranchResources(cfg, branch);
-    out(`${pad('freed')}slot ${entry.slot} of ${branch} (worktree gone)`);
-    result.freed++;
-  }
 }

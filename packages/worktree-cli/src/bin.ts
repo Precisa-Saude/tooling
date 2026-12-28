@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable no-console -- ponto de entrada do CLI: erros vão para o console de propósito */
-import { readFileSync, rmdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
 import chalk from 'chalk';
 import { Command, InvalidArgumentError } from 'commander';
@@ -17,7 +17,6 @@ import {
   isDayCount,
   loadConfig,
   loadPruneConfig,
-  lockDir,
   type WorktreeConfig,
 } from './config.js';
 import { detectBranch, findRepoRoot, mainWorktreeRoot } from './paths.js';
@@ -101,7 +100,6 @@ async function main(): Promise<void> {
       }) => {
         const mainRoot = mainWorktreeRoot();
         const { cfg, ...settings } = await loadPruneConfig(mainRoot);
-        if (cfg) releaseLockOnExit(cfg);
         const staleDays = opts.staleDays ?? settings.staleDays;
         const result = await prune({
           apply: opts.yes,
@@ -154,9 +152,6 @@ async function resolveContext(opts: ResolveOpts): Promise<{
   const mainRoot = mainWorktreeRoot();
   const cfg = await loadConfig(mainRoot);
 
-  // Install an exit handler now that we know the lock path.
-  releaseLockOnExit(cfg);
-
   let branch = opts.branchArg ?? '';
   if (!branch && opts.allowDetect) {
     branch = detectBranch(cfg) ?? '';
@@ -194,17 +189,6 @@ function parseDays(value: string): number {
     throw new InvalidArgumentError('expected a non-negative number of days');
   }
   return days;
-}
-
-function releaseLockOnExit(cfg: WorktreeConfig): void {
-  const lockPath = lockDir(cfg);
-  process.on('exit', () => {
-    try {
-      rmdirSync(lockPath);
-    } catch {
-      // already released or never held
-    }
-  });
 }
 
 void main();

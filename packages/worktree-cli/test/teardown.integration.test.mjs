@@ -17,9 +17,10 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { teardown } from '../dist/index.js';
+import { prune, teardown } from '../dist/index.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin.js');
 
@@ -273,6 +274,102 @@ describe('teardown de entrada do registro sem worktree', () => {
 });
 
 describe('teardown de worktree registrado', () => {
+  for (const command of ['stop', 'teardown', 'prune']) {
+    it(`${command} encerra o grupo do watcher mesmo sem porta aberta`, async () => {
+      const repo = makeRepo({ watch: { ports: { api: 59961 }, slot: 1 } });
+      const log = `/tmp/${repo.logPrefix}-watch.log`;
+      let group;
+      try {
+        repo.cfg.services[0].devArgs = [];
+        writeFileSync(
+          join(repo.root, 'package.json'),
+          JSON.stringify({
+            name: 'fixture',
+            scripts: { dev: 'node --watch ../server.cjs 2>&1 | cat' },
+            worktree: repo.cfg,
+          }),
+        );
+        git(repo.root, 'commit', '-qam', 'dev script');
+        branch(repo.root, 'watch');
+        const path = plainWorktree(repo, 'watch', 'fixture-watch');
+        writeFileSync(
+          join(repo.base, 'server.cjs'),
+          `
+          console.log('started', process.ppid, process.pid);
+          setInterval(() => {}, 1000);
+        `,
+        );
+        const start = spawnSync(process.execPath, [BIN, 'dev', 'watch', '--detach'], {
+          cwd: repo.root,
+          encoding: 'utf8',
+          env: childEnv,
+          timeout: 4000,
+        });
+        group = readRegistry(repo).watch.groups?.[0]?.pgid;
+        assert.equal(start.status, 0, String(start.error ?? start.stderr));
+        assert.ok(group > 1);
+        for (let i = 0; i < 150 && !/started \d+/.test(readFileSync(log, 'utf8')); i++) {
+          await sleep(30);
+        }
+        const match = /started (\d+) (\d+)/.exec(readFileSync(log, 'utf8'));
+        assert.ok(match, readFileSync(log, 'utf8'));
+        if (command === 'prune') {
+          git(repo.root, 'worktree', 'remove', path);
+          const result = await prune({
+            apply: true,
+            cfg: repo.cfg,
+            cwdWorktree: repo.root,
+            mainRoot: repo.root,
+            pullRequests: { defaultBranch: 'main', pullRequests: [] },
+          });
+          assert.equal(result.freed, 1);
+        } else {
+          const result = cli(repo, command, 'watch');
+          assert.equal(result.status, 0, result.stderr);
+        }
+        for (const pid of [group, Number(match[1]), Number(match[2])]) {
+          assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+        }
+        group = undefined;
+        assert.equal(Boolean(readRegistry(repo).watch), command === 'stop');
+      } finally {
+        if (group > 1) {
+          try {
+            process.kill(-group, 'SIGKILL');
+          } catch (err) {
+            assert.equal(err.code, 'ESRCH');
+          }
+        }
+        rmSync(log, { force: true });
+        rmSync(repo.base, { force: true, recursive: true });
+      }
+    });
+  }
+
+  it('não sinaliza um grupo cujo identificador foi reutilizado', async () => {
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    const repo = makeRepo({
+      watch: {
+        groups: [{ pgid: other.pid, token: '00000000-0000-0000-0000-000000000000' }],
+        ports: { api: 59961 },
+        slot: 1,
+      },
+    });
+    try {
+      const result = cli(repo, 'stop', 'watch');
+      assert.equal(result.status, 0, result.stderr);
+      await sleep(50);
+      assert.equal(other.signalCode, null);
+      process.kill(other.pid, 0);
+    } finally {
+      other.kill();
+      rmSync(repo.base, { force: true, recursive: true });
+    }
+  });
+
   it('encerra o servidor, remove o worktree, libera a porta e apaga o log', async () => {
     // Servidor numa porta livre qualquer, no papel do `dev --detach`.
     const server = spawn(
