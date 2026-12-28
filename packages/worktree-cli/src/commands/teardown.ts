@@ -7,7 +7,8 @@ import chalk from 'chalk';
 import { hasServices, type WorktreeConfig } from '../config.js';
 import { logFile, parseWorktreeList, type WorktreeEntry } from '../paths.js';
 import { isPortInUse, killPort } from '../ports.js';
-import { free, getBranchEntry, portFor } from '../registry.js';
+import { free, getBranchEntry, portFor, type RegistryEntry } from '../registry.js';
+import { stopGroups } from '../service-groups.js';
 import { hasUncommittedChanges, run } from './prune-stale.js';
 
 export interface TeardownOptions {
@@ -68,18 +69,19 @@ export async function teardown({
   console.log(chalk.green(`Teardown complete for '${branch}'.`));
 }
 
-/** Kill the dev servers listening on the ports allocated to a branch. */
-export async function stopServices(
-  cfg: WorktreeConfig,
-  entry: { ports: Record<string, number> },
-): Promise<void> {
+/** Só registros antigos e serviços em primeiro plano dependem da busca por porta. */
+export async function stopServices(cfg: WorktreeConfig, entry: RegistryEntry): Promise<boolean> {
+  if (entry.groups) return stopGroups(entry.groups);
+  let stopped = false;
   for (const svc of cfg.services) {
     const port = portFor(entry, svc);
     if (isPortInUse(port)) {
       console.log(chalk.bold(`Stopping ${svc.name} dev server on port ${port}...`));
       await killPort(port);
+      stopped = true;
     }
   }
+  return stopped;
 }
 
 /** Free the branch's registry slot and delete its log files. */

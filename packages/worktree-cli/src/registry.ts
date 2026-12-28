@@ -1,14 +1,28 @@
 import { existsSync, mkdirSync, rmdirSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { increment, lockDir, type ServiceConfig, type WorktreeConfig } from './config.js';
+import { stopGroups } from './service-groups.js';
 
-export type Registry = Record<string, { slot: number; ports: Record<string, number> }>;
+export interface ServiceGroup {
+  pgid: number;
+  token: string;
+}
+
+export interface RegistryEntry {
+  groups?: ServiceGroup[];
+  ports: Record<string, number>;
+  slot: number;
+}
+
+export type Registry = Record<string, RegistryEntry>;
 
 async function ensureRegistry(cfg: WorktreeConfig): Promise<void> {
   if (!existsSync(cfg.portRegistry)) {
-    await writeFile(cfg.portRegistry, '{}');
+    await writeFile(cfg.portRegistry, '{}', { flag: 'ax' }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
   }
 }
 
@@ -46,30 +60,35 @@ function releaseLock(cfg: WorktreeConfig): void {
 /**
  * Run `fn` while holding the registry lock. Always releases, even on throw.
  * The release is also safe against signal interruption because the lock
- * directory will be removed at process exit via the handler in bin.ts.
+ * directory will be removed at process exit only by its owner.
  */
 export async function withLock<T>(cfg: WorktreeConfig, fn: () => Promise<T> | T): Promise<T> {
   await ensureRegistry(cfg);
   await acquireLock(cfg);
+  const cleanup = (): void => releaseLock(cfg);
+  process.once('exit', cleanup);
   try {
     return await fn();
   } finally {
-    releaseLock(cfg);
+    process.off('exit', cleanup);
+    cleanup();
   }
 }
 
 export async function readRegistry(cfg: WorktreeConfig): Promise<Registry> {
   await ensureRegistry(cfg);
-  const text = await readFile(cfg.portRegistry, 'utf-8');
-  try {
-    return JSON.parse(text) as Registry;
-  } catch {
-    return {};
-  }
+  return JSON.parse(await readFile(cfg.portRegistry, 'utf-8')) as Registry;
 }
 
-async function writeRegistry(cfg: WorktreeConfig, reg: Registry): Promise<void> {
-  await writeFile(cfg.portRegistry, `${JSON.stringify(reg, null, 2)}\n`);
+export async function writeRegistry(cfg: WorktreeConfig, reg: Registry): Promise<void> {
+  // Quem lê sem o lock precisa receber o registro completo.
+  const temp = `${cfg.portRegistry}.${process.pid}.tmp`;
+  await writeFile(temp, `${JSON.stringify(reg, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  try {
+    await rename(temp, cfg.portRegistry);
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
 /**
@@ -104,6 +123,8 @@ export async function free(cfg: WorktreeConfig, branch: string): Promise<void> {
   return withLock(cfg, async () => {
     const reg = await readRegistry(cfg);
     if (reg[branch]) {
+      // Outro dev pode ter iniciado entre stopServices e a remoção pelo git.
+      if (reg[branch].groups) await stopGroups(reg[branch].groups);
       delete reg[branch];
       await writeRegistry(cfg, reg);
     }
@@ -113,7 +134,7 @@ export async function free(cfg: WorktreeConfig, branch: string): Promise<void> {
 export async function getBranchEntry(
   cfg: WorktreeConfig,
   branch: string,
-): Promise<{ slot: number; ports: Record<string, number> } | null> {
+): Promise<RegistryEntry | null> {
   const reg = await readRegistry(cfg);
   return reg[branch] ?? null;
 }

@@ -235,3 +235,16 @@ export const COMMIT_OR_DISCARD = 'commit or discard them, then run prune again';
 export function hasUncommittedChanges(status: string): boolean {
   return status.trim() !== '';
 }
+/** Se um dos commits não existir localmente, não presumir ancestralidade. */
+export function isAncestor(
+  git: (args: string[]) => string,
+  ancestor: string,
+  descendant: string,
+): boolean {
+  try {
+    git(['merge-base', '--is-ancestor', ancestor, descendant]);
+    return true;
+  } catch {
+    return false;
+  }
+}
